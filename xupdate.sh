@@ -58,6 +58,8 @@ fi
 feed_lst=$( get_cfg_feed_lst "$ADDONSCFG" )
 for feed in $feed_lst; do
 	value=$( get_cfg_feed_url "$ADDONSCFG" $feed )
+	# feeds.conf syntax for a branch is "url;branch", not "url branch"
+	value=$( echo "$value" | sed -r 's/[[:space:]]+/;/' )
 	#echo "$feed = '$value'"
 	echo "src-git $feed $value" >> feeds.conf
 done
@@ -66,6 +68,7 @@ if is_nss_repo "$XDIR"; then
 	feed_lst=$( get_cfg_feed_lst "$ADDONSNSS" )
 	for feed in $feed_lst; do
 		value=$( get_cfg_feed_url "$ADDONSNSS" $feed )
+		value=$( echo "$value" | sed -r 's/[[:space:]]+/;/' )
 		#echo "$feed = '$value'"
 		echo "src-git $feed $value" >> feeds.conf
 	done
@@ -165,5 +168,25 @@ if [ -f "$XDIR/luci_dispatcher.sh" ]; then
 	chmod 755 ./luci_dispatcher.sh
 	./luci_dispatcher.sh
 fi
+
+# Record exact revisions of everything that went into the build
+mkdir -p "$XDIR/logs"
+SRC_LOG="$XDIR/logs/sources.txt"
+{
+	echo "generated_utc=$( date -u +%Y-%m-%dT%H:%M:%SZ )"
+	echo "openwrt_branch=$( git rev-parse --abbrev-ref HEAD )"
+	echo "openwrt_commit=$( git rev-parse HEAD )"
+	echo "builder_commit=${GITHUB_SHA:-unknown}"
+	echo "builder_ref=${GITHUB_REF:-unknown}"
+	echo "--- feeds.conf ---"
+	cat "$XDIR/feeds.conf"
+	echo "--- feed revisions ---"
+	for d in "$XDIR"/feeds/* "$XDIR"/package/addons/*; do
+		[ -d "$d/.git" ] || continue
+		rel=${d#$XDIR/}
+		printf '%s %s\n' "$rel" "$( git -C "$d" rev-parse HEAD 2>/dev/null )"
+	done
+} > "$SRC_LOG"
+echo "Source revisions saved to $SRC_LOG"
 
 echo "All git sources updated!"

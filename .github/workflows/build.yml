@@ -274,18 +274,19 @@ jobs:
       - name: Update OpenWrt packages
         id: update
         run: |
-          ./xupdate.sh -f
           mkdir -p logs
+          ./xupdate.sh -f 2>&1 | tee logs/xupdate.log
           echo "status=success" >> $GITHUB_OUTPUT
-          
+
       - name: Configure
         id: configure
         if: steps.update.outputs.status == 'success'
-        env: 
+        env:
           TARGET: ${{ matrix.target }}
           FW_VER: ${{ needs.check.outputs.fw_ver }}
         run: |
-          ./xmake.sh $OPT_INITRAMFS -I -t $TARGET
+          mkdir -p logs
+          ./xmake.sh $OPT_INITRAMFS -I -t $TARGET 2>&1 | tee logs/configure1.log
           G_DEVICE_NAME=$( grep -so '^CONFIG_TARGET.*DEVICE.*=y' .config | sed -r 's/.*DEVICE_(.*)=y/\1/' )
           [ -z "$G_DEVICE_NAME" ] && exit 31
           G_BOARD_NAME=$( grep -so '^CONFIG_TARGET_BOARD=.*' .config | cut -d'"' -f2 )
@@ -313,6 +314,12 @@ jobs:
           echo "G_TARGET_ARCH=$G_TARGET_ARCH" >> $GITHUB_ENV
           echo "FILE_DATE=$FILE_DATE" >> $GITHUB_ENV
 
+      - name: Validate .config
+        if: steps.configure.outputs.status == 'success'
+        run: |
+          chmod +x ./check_config.sh
+          ./check_config.sh
+
       - name: Dump .config file
         run: |
           echo "====== .config ========="
@@ -320,6 +327,9 @@ jobs:
           echo "========================"
           cp -f .config logs/config1
           cp -f .config config1
+          cp -f feeds.conf logs/feeds.conf 2>/dev/null || true
+          cp -f disabled_services.lst logs/ 2>/dev/null || true
+          cp -f vermagic-*.list logs/ 2>/dev/null || true
 
       - name: Prepare for host tools
         id: tools_prepare
@@ -336,8 +346,12 @@ jobs:
           mkdir -p staging_dir/host
           mkdir -p build_dir/host
           #############################################
+          CFG="./$TARGET.config"
+          if [ "$TRX_BUILD" = true ]; then
+              CFG="./_initramfs/$TARGET.config"
+          fi
           CONFIG_BUILD_ALL_HOST_TOOLS=n
-          if grep '^CONFIG_BUILD_ALL_HOST_TOOLS=y' $CFG ; then
+          if [ -f "$CFG" ] && grep -q '^CONFIG_BUILD_ALL_HOST_TOOLS=y' "$CFG" ; then
               CONFIG_BUILD_ALL_HOST_TOOLS=y
           fi
           ########### check tools Makefile ############
@@ -419,7 +433,7 @@ jobs:
 
       - name: Restore host tools from cache
         id: tools_cache_restore
-        if: github.event.inputs.use_cache == 'true'
+        if: github.event.inputs.use_cache != 'false'
         uses: actions/cache/restore@v4
         with:
           key: host-tools-${{ env.CACHE_VER }}-${{ env.TOOLS_SRC_CRC }}-${{ env.TOOLS_PREREQ_CRC }}-${{ env.TOOLS_COMPILE_CRC }}
@@ -428,7 +442,7 @@ jobs:
             build_dir/host
 
       - name: Fix time stamps into restored dirs
-        if: github.event.inputs.use_cache == 'true' && steps.tools_cache_restore.outputs.cache-hit == 'true'
+        if: github.event.inputs.use_cache != 'false' && steps.tools_cache_restore.outputs.cache-hit == 'true'
         run: |
           touch $HOST_TOOLS_STG_DIR/.prepared
           touch $HOST_TOOLS_STG_DIR/.prereq-build
@@ -438,7 +452,7 @@ jobs:
           find  $HOST_TOOLS_BLD_DIR -name ".built"      -exec touch {} +
 
       - name: Inspect restored host tools
-        if: github.event.inputs.use_cache == 'true'
+        if: github.event.inputs.use_cache != 'false'
         run: |
           echo "====== openwrt-native.txt ======"
           cat $HOST_TOOLS_BLD_DIR/pkgconf-*/openwrt-native.txt || true
@@ -481,7 +495,7 @@ jobs:
 
       - name: Save cache for host tools
         id: tools_cache_save
-        if: steps.tools.outputs.status == 'success'
+        if: steps.tools.outputs.status == 'success' && steps.tools_cache_restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           key: host-tools-${{ env.CACHE_VER }}-${{ env.TOOLS_SRC_CRC }}-${{ env.TOOLS_PREREQ_CRC }}-${{ env.TOOLS_COMPILE_CRC }}
@@ -507,7 +521,7 @@ jobs:
           make clean
           rm -rf logs
           cp -a logs_backup logs
-          ./xmake.sh $OPT_INITRAMFS -I -t $TARGET
+          ./xmake.sh $OPT_INITRAMFS -I -t $TARGET 2>&1 | tee logs/configure2.log
           cp -f .config logs/config2
           echo "::group::disabled_services.lst"
           cat disabled_services.lst || echo '<<< file disabled_services.lst not found >>>'
@@ -517,7 +531,7 @@ jobs:
         id: kernel
         if: ${{ steps.tools.outputs.status == 'success' && env.FAKE_BUILD != 'true' }}
         run: |
-          make target/linux/compile -j$(nproc)
+          make target/linux/compile -j$(nproc) 2>&1 | tee logs/kernel_compile.log
           echo "status=success" >> $GITHUB_OUTPUT
 
       - name: Monitor memory 2
@@ -538,7 +552,7 @@ jobs:
         run: |
           echo "Run $(nproc) thread compile"
           if [ "$FAKE_BUILD" != "true" -a "$TEST_BUILD" = "true" -a "$G_PKG_DIR" != "" ]; then
-              make target/linux/compile -j$(npoc)
+              make target/linux/compile -j$(nproc)
               echo "=============== BUILD PACKAGE: $G_PKG_DIR ==============="
               make $G_PKG_DIR/compile V=sc BUILD_LOG=1
               exit 99
@@ -598,6 +612,37 @@ jobs:
           echo "FW_BUILD_OK=1" >> $GITHUB_ENV
           echo "BLD_VER=$BLD_VER" >> $GITHUB_ENV
           echo "OUT_DIR=$OUT_DIR" >> $GITHUB_ENV
+
+      - name: Check output images
+        if: steps.install.outputs.status == 'success'
+        env:
+          TARGET: ${{ matrix.target }}
+          OUT_DIR: ./bin/targets/${{ env.G_BOARD_NAME }}/${{ env.G_SUBTARGET_NAME }}
+        run: |
+          mkdir -p logs
+          if [ -f logs/sources.txt ]; then
+              cp -f logs/sources.txt "$OUT_DIR/sources.txt"
+          fi
+          {
+            echo "output_dir=$OUT_DIR"
+            find "$OUT_DIR" -maxdepth 1 -type f -printf '%f %s\n' | sort
+          } > logs/image_sizes.txt
+          cat logs/image_sizes.txt
+          if [ "$TARGET" = "rb03" ]; then
+              IMG=$( find "$OUT_DIR" -maxdepth 1 -type f -name '*-sysupgrade.itb' | head -n1 )
+              if [ -z "$IMG" ]; then
+                  echo "ERROR: sysupgrade.itb not found in $OUT_DIR"
+                  exit 1
+              fi
+              SIZE=$( stat -c%s "$IMG" )
+              # AX6S stock UBI volume "fit" is 0x1e00000 (30 MiB) = 31457280 bytes
+              MAX_SIZE=${RB03_FIT_MAX_SIZE:-31457280}
+              echo "sysupgrade.itb size: $SIZE bytes (limit: $MAX_SIZE bytes)"
+              if [ "$SIZE" -gt "$MAX_SIZE" ]; then
+                  echo "ERROR: $IMG ($SIZE bytes) exceeds AX6S fit volume limit ($MAX_SIZE bytes)"
+                  exit 1
+              fi
+          fi
 
       - name: Mark firmware build failed
         if: false # steps.install.outcome == 'failure' || steps.compile.outcome == 'failure'
@@ -680,6 +725,50 @@ jobs:
           rm -f *-initramfs-recovery*
           rm -f *-bt8-factory.bin
 
+      - name: Fix checksums and metadata after cleanup
+        if: steps.install.outputs.status == 'success'
+        env:
+          OUT_DIR: ${{ env.OUT_DIR }}
+        run: |
+          cd "$OUT_DIR"
+          # Drop references to files removed by the cleanup step from profiles.json
+          python3 - <<'PY'
+          import json, os
+          if os.path.exists('profiles.json'):
+              with open('profiles.json') as f:
+                  data = json.load(f)
+              changed = False
+              for prof in data.get('profiles', {}).values():
+                  imgs = prof.get('images')
+                  if not imgs:
+                      continue
+                  keep = [i for i in imgs if os.path.exists(i.get('name', ''))]
+                  if len(keep) != len(imgs):
+                      prof['images'] = keep
+                      changed = True
+              if changed:
+                  with open('profiles.json', 'w') as f:
+                      json.dump(data, f, separators=(',', ':'))
+                  print('profiles.json: removed missing images')
+          PY
+          # Rebuild sha256sums keeping only existing files and updating hashes
+          if [ -f sha256sums ]; then
+              tmp=$(mktemp)
+              while read -r hash file; do
+                  f=${file#\*}
+                  if [ -f "$f" ]; then
+                      echo "$(sha256sum "$f" | cut -d' ' -f1) *$f" >> "$tmp"
+                  else
+                      echo "sha256sums: dropped missing entry $f"
+                  fi
+              done < sha256sums
+              if [ -f sources.txt ] && ! grep -q ' \*sources.txt$' "$tmp"; then
+                  echo "$(sha256sum sources.txt | cut -d' ' -f1) *sources.txt" >> "$tmp"
+              fi
+              mv "$tmp" sha256sums
+              sha256sum -c sha256sums
+          fi
+
       - name: Upload OUT directory
         uses: actions/upload-artifact@main
         if: steps.install.outputs.status == 'success'
@@ -743,6 +832,12 @@ jobs:
         run: |
           ls -lh ./public/*.zip
 
+      - name: Generate release checksums
+        run: |
+          cd public
+          sha256sum *.zip > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Generate names
         env:
           TAG: ${{ needs.check.outputs.tag }}
@@ -771,4 +866,6 @@ jobs:
           body: |
             ${{ env.REL_DESC }}
             author: [JekisV](https://github.com/JekisV)
-          files: ./public/*.zip
+          files: |
+            ./public/*.zip
+            ./public/SHA256SUMS

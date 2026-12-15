@@ -130,7 +130,15 @@ function build_target {
 		if ! grep -q "(VERSION_NUMBER))-$CURDATE" $MK_IMAGE ; then
 			############ change images prefix ############
 			# IMG_PREFIX:=$(VERSION_DIST_SANITIZED)-$(IMG_PREFIX_VERNUM)$(IMG_PREFIX_VERCODE)$(IMG_PREFIX_EXTRA)$(BOARD)$(if $(SUBTARGET),-$(SUBTARGET))
+			if ! grep -q '^IMG_PREFIX:=' $MK_IMAGE ; then
+				logerr "Cannot patch IMG_PREFIX: pattern not found in $MK_IMAGE"
+				exit 61
+			fi
 			sed -i -e 's/^IMG_PREFIX:=.*/IMG_PREFIX:=$(VERSION_DIST_SANITIZED)-$(call sanitize,$(VERSION_NUMBER))-'$CURDATE'/g' $MK_IMAGE
+			if ! grep -q "(VERSION_NUMBER))-$CURDATE" $MK_IMAGE ; then
+				logerr "Patch of IMG_PREFIX did not apply in $MK_IMAGE"
+				exit 62
+			fi
 			echo ">>> image.mk patched !!! (IMG_PREFIX)"
 		fi
 	fi
@@ -145,6 +153,10 @@ function build_target {
 			sed -i 's/ squashfs-sys/ sys/g' $XDIR/target/linux/mediatek/image/filogic.mk
 			sed -i 's/ squashfs-sys/ sys/g' $XDIR/target/linux/mediatek/image/mt7622.mk
 			sed -i 's/ squashfs-sys/ sys/g' $XDIR/target/linux/mediatek/image/mt7623.mk
+			if grep -qs ' squashfs-sys' $XDIR/target/linux/mediatek/image/mt7622.mk ; then
+				logerr "Patch of squashfs-sys did not apply in mt7622.mk"
+				exit 63
+			fi
 		fi
 	fi
 	
@@ -390,6 +402,15 @@ function build_target {
 	[ "$ONLY_INIT" = "true" ] && return 0
 
 	make -j $make_jobs download world
+
+	# Record built image sizes for size-limit diagnostics
+	mkdir -p "$XDIR/logs"
+	{
+		echo "--- $( date -u +%Y-%m-%dT%H:%M:%SZ ) $X_BOARD_NAME/$X_SUBTARGET_NAME ---"
+		find "$XDIR/bin/targets/$X_BOARD_NAME/$X_SUBTARGET_NAME" -maxdepth 1 -type f \
+			\( -name '*.itb' -o -name '*.bin' -o -name '*.trx' \) \
+			-printf '%f %s\n' 2>/dev/null | sort
+	} >> "$XDIR/logs/image_sizes.txt"
 }
 
 function build_config {

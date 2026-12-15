@@ -183,40 +183,43 @@ function build_target {
 		fi
 	fi
 
-	DROPBEAR_DIR=$XDIR/package/network/services/dropbear
-	DROPBEAR_MK=$DROPBEAR_DIR/Makefile
-	TMP_DROPBEAR_DIR=$XDIR/_dropbear2024
-	TMP_DROPBEAR_MK=$TMP_DROPBEAR_DIR/Makefile
-	if [ -f $DROPBEAR_MK ]; then
-		# download dropbear 2024.86 (OpenWrt v24.10)
-		if [ ! -f $TMP_DROPBEAR_DIR/Makefile ]; then
-			rm -rf $TMP_DROPBEAR_DIR
-			git clone --depth 1 --filter=blob:none --sparse https://github.com/openwrt/openwrt.git $TMP_DROPBEAR_DIR && (
-				cd $TMP_DROPBEAR_DIR
-				git sparse-checkout set package/network/services/dropbear
-				git checkout a2f0cd35ac1d15e69f4897b35c049e175dd06825 # commit 2024-12-12 https://github.com/openwrt/openwrt/commits/openwrt-25.12/package/network/services/dropbear
-				mv package/network/services/dropbear/* .
-			)
-			rm -rf $TMP_DROPBEAR_DIR/package
-			rm -rf $TMP_DROPBEAR_DIR/.git
-		fi
-	fi
-	if [ -f $TMP_DROPBEAR_MK ] && ! grep -q 'PKG_RELEASE:=0' $TMP_DROPBEAR_MK ; then
-		# patch: Disable MODERN and enable RSA/DH-SHA1
-		sed -i 's/^PKG_RELEASE:=.*/PKG_RELEASE:=0/g' $TMP_DROPBEAR_MK
-		sed -i '/,CONFIG_DROPBEAR_MODERN_ONLY,/d' $TMP_DROPBEAR_MK
-		sed -i 's/\tCONFIG_DROPBEAR_MODERN_ONLY/ /g' $TMP_DROPBEAR_MK
-		sed -i 's/ CONFIG_DROPBEAR_MODERN_ONLY/ /g' $TMP_DROPBEAR_MK
-		sed -i 's/DROPBEAR_DH_GROUP14_SHA1,0/ /g' $TMP_DROPBEAR_MK
-		sed -i 's/DROPBEAR_SHA1_HMAC,0/ /g' $TMP_DROPBEAR_MK
-		echo ">>> dropbear patched !!! (disable MODERN_ONLY)"
-	fi
-	if [ -f $DROPBEAR_MK ]  && [ -f $TMP_DROPBEAR_MK ] && ! cmp -s $DROPBEAR_MK $TMP_DROPBEAR_MK ; then
-		# downgrade dropbear to 2024.86 (OpenWrt v24.10)
-		rm -rf $DROPBEAR_DIR/*
-		cp -a $TMP_DROPBEAR_DIR/. $DROPBEAR_DIR/
-		echo ">>> dropbear downgraded to 2024.86 !!!"
-	fi
+	# Dropbear downgrade to 2024.86 (and MODERN_ONLY/SHA1 patch) disabled:
+	# the stock dropbear from the xq-25.12.6 branch is used instead.
+	# Uncomment the block below to roll back to dropbear 2024.86.
+	#DROPBEAR_DIR=$XDIR/package/network/services/dropbear
+	#DROPBEAR_MK=$DROPBEAR_DIR/Makefile
+	#TMP_DROPBEAR_DIR=$XDIR/_dropbear2024
+	#TMP_DROPBEAR_MK=$TMP_DROPBEAR_DIR/Makefile
+	#if [ -f $DROPBEAR_MK ]; then
+	#	# download dropbear 2024.86 (OpenWrt v24.10)
+	#	if [ ! -f $TMP_DROPBEAR_DIR/Makefile ]; then
+	#		rm -rf $TMP_DROPBEAR_DIR
+	#		git clone --depth 1 --filter=blob:none --sparse https://github.com/openwrt/openwrt.git $TMP_DROPBEAR_DIR && (
+	#			cd $TMP_DROPBEAR_DIR
+	#			git sparse-checkout set package/network/services/dropbear
+	#			git checkout a2f0cd35ac1d15e69f4897b35c049e175dd06825 # commit 2024-12-12 https://github.com/openwrt/openwrt/commits/openwrt-25.12/package/network/services/dropbear
+	#			mv package/network/services/dropbear/* .
+	#		)
+	#		rm -rf $TMP_DROPBEAR_DIR/package
+	#		rm -rf $TMP_DROPBEAR_DIR/.git
+	#	fi
+	#fi
+	#if [ -f $TMP_DROPBEAR_MK ] && ! grep -q 'PKG_RELEASE:=0' $TMP_DROPBEAR_MK ; then
+	#	# patch: Disable MODERN and enable RSA/DH-SHA1
+	#	sed -i 's/^PKG_RELEASE:=.*/PKG_RELEASE:=0/g' $TMP_DROPBEAR_MK
+	#	sed -i '/,CONFIG_DROPBEAR_MODERN_ONLY,/d' $TMP_DROPBEAR_MK
+	#	sed -i 's/\tCONFIG_DROPBEAR_MODERN_ONLY/ /g' $TMP_DROPBEAR_MK
+	#	sed -i 's/ CONFIG_DROPBEAR_MODERN_ONLY/ /g' $TMP_DROPBEAR_MK
+	#	sed -i 's/DROPBEAR_DH_GROUP14_SHA1,0/ /g' $TMP_DROPBEAR_MK
+	#	sed -i 's/DROPBEAR_SHA1_HMAC,0/ /g' $TMP_DROPBEAR_MK
+	#	echo ">>> dropbear patched !!! (disable MODERN_ONLY)"
+	#fi
+	#if [ -f $DROPBEAR_MK ]  && [ -f $TMP_DROPBEAR_MK ] && ! cmp -s $DROPBEAR_MK $TMP_DROPBEAR_MK ; then
+	#	# downgrade dropbear to 2024.86 (OpenWrt v24.10)
+	#	rm -rf $DROPBEAR_DIR/*
+	#	cp -a $TMP_DROPBEAR_DIR/. $DROPBEAR_DIR/
+	#	echo ">>> dropbear downgraded to 2024.86 !!!"
+	#fi
 
 	HOST_TOOLS_DIR=$XDIR/staging_dir/host
 	HOST_TOOLS_STAGE=0
